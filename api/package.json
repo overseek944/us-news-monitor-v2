@@ -1,0 +1,38 @@
+{
+  "name": "api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "migrate": "drizzle-kit push",
+    "install:browsers": "playwright install chromium",
+    "capture:substack": "tsx scripts/capture-substack-auth.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.0",
+    "better-sqlite3": "^11.5.0",
+    "cheerio": "^1.0.0",
+    "drizzle-orm": "^0.36.0",
+    "hono": "^4.6.0",
+    "imapflow": "^1.0.171",
+    "mailparser": "^3.7.0",
+    "node-cron": "^3.0.3",
+    "playwright": "^1.49.0",
+    "playwright-extra": "^4.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "rss-parser": "^3.13.0",
+    "zod": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "@types/mailparser": "^3.4.5",
+    "@types/node": "^22.0.0",
+    "@types/node-cron": "^3.0.11",
+    "drizzle-kit": "^0.28.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}

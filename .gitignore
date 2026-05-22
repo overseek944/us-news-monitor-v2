@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Environment / secrets
+.env
+.env.*
+
+# Runtime data — nothing in data/ should ever be committed
+# (contains SQLite DB with user data, IMAP passwords, scraped auth cookies, etc.)
+data/
+
+# Playwright browsers (~150 MB, regenerated via `npx playwright install chromium`)
+# Stored globally, but be safe if anyone vendors them
+.playwright/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+*.swp
