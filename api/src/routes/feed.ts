@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, asc, desc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { articles, tickers, userWatchlist } from "../db/schema.js";
 import { requireUser } from "../lib/auth.js";
@@ -34,7 +34,12 @@ feedRoute.get("/", async (c) => {
   const sort = c.req.query("sort") ?? "newest";
 
   // Always restrict to tickers the current user has on their watchlist.
+  // Also hide AI-flagged duplicates by default (set ?include_duplicates=1 to show them).
+  const includeDuplicates = c.req.query("include_duplicates") === "1";
   const filters: SQL[] = [eq(userWatchlist.userId, user.id)];
+  if (!includeDuplicates) {
+    filters.push(isNull(articles.duplicateOf));
+  }
 
   if (tickerList.length === 1) filters.push(eq(tickers.symbol, tickerList[0]!));
   else if (tickerList.length > 1) filters.push(inArray(tickers.symbol, tickerList));
@@ -95,7 +100,7 @@ feedRoute.get("/categories", async (c) => {
     SELECT a.category AS category, COUNT(*) AS n
     FROM ${articles} a
     JOIN ${userWatchlist} uw ON uw.ticker_id = a.ticker_id
-    WHERE a.category IS NOT NULL AND uw.user_id = ${user.id}
+    WHERE a.category IS NOT NULL AND uw.user_id = ${user.id} AND a.duplicate_of IS NULL
     GROUP BY a.category
     ORDER BY n DESC
   `)) as Array<{ category: string; n: number }>;

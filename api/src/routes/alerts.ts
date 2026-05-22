@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { alertLog, alerts, articles, tickers } from "../db/schema.js";
 import { requireUser } from "../lib/auth.js";
@@ -31,7 +31,7 @@ alertsRoute.get("/log", async (c) => {
     .innerJoin(alerts, eq(alerts.id, alertLog.alertId))
     .innerJoin(articles, eq(articles.id, alertLog.articleId))
     .innerJoin(tickers, eq(tickers.id, articles.tickerId))
-    .where(eq(alerts.userId, user.id))
+    .where(and(eq(alerts.userId, user.id), isNull(articles.duplicateOf)))
     .orderBy(desc(alertLog.firedAt))
     .limit(limit);
   return c.json({ items: rows });

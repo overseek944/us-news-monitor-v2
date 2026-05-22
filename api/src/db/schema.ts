@@ -59,6 +59,7 @@ export const articles = sqliteTable(
     externalId: text("external_id").notNull(),
     title: text("title").notNull(),
     url: text("url").notNull(),
+    canonicalUrl: text("canonical_url"), // resolved publisher URL — used for cross-source dedup
     description: text("description"),
     author: text("author"),
     publishedAt: integer("published_at", { mode: "timestamp_ms" }),
@@ -73,10 +74,15 @@ export const articles = sqliteTable(
     thesisImpact: text("thesis_impact"),
     novelty: integer("novelty"),
     scoredAt: integer("scored_at", { mode: "timestamp_ms" }),
+    // AI-judged duplicate-of: if Claude decides this article reports the same
+    // underlying event as another recently-scored article for this ticker, this
+    // points to that canonical article's id. Hidden from feed/search/alerts.
+    duplicateOf: integer("duplicate_of"),
   },
   (t) => ({
     dedupe: uniqueIndex("ix_article_dedupe").on(t.tickerId, t.source, t.externalId),
     tickerPub: index("ix_article_ticker_published").on(t.tickerId, t.publishedAt),
+    duplicateOfIdx: index("ix_article_duplicate_of").on(t.duplicateOf),
   })
 );
 

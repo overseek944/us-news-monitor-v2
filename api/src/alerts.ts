@@ -62,6 +62,8 @@ export async function maybeFireAlerts(articleId: number): Promise<void> {
   if (!row) return;
   const { article, ticker } = row;
   if (article.relevance === null) return;
+  // Don't fire alerts on AI-flagged duplicates — the canonical article already fired.
+  if (article.duplicateOf !== null) return;
 
   const activeAlerts = await db.select().from(alerts).where(eq(alerts.enabled, true));
   for (const alert of activeAlerts) {

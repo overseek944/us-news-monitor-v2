@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { sql } from "drizzle-orm";
 import { db } from "../db/client.js";
+import { requireUser } from "../lib/auth.js";
 
 export const searchRoute = new Hono();
 
@@ -43,6 +44,7 @@ function escapeFts(q: string): string {
 }
 
 searchRoute.get("/", async (c) => {
+  const user = await requireUser(c);
   const q = c.req.query("q")?.trim() ?? "";
   const limit = Math.min(parseInt(c.req.query("limit") ?? "50", 10), 200);
   if (!q) return c.json({ items: [], query: "" });
@@ -60,7 +62,9 @@ searchRoute.get("/", async (c) => {
       FROM articles_fts
       JOIN articles a ON a.id = articles_fts.rowid
       JOIN tickers t ON t.id = a.ticker_id
+      JOIN user_watchlist uw ON uw.ticker_id = t.id AND uw.user_id = ${user.id}
       WHERE articles_fts MATCH ${fts}
+        AND a.duplicate_of IS NULL
       ORDER BY articles_fts.rank
       LIMIT ${limit}
     `)) as Row[];

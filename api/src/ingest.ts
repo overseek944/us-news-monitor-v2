@@ -1,8 +1,14 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull } from "drizzle-orm";
 import { db } from "./db/client.js";
 import { articles, customSources, tickers, userWatchlist } from "./db/schema.js";
 import { allSources } from "./sources/registry.js";
 import type { NewsItem } from "./sources/base.js";
+
+// Window over which AI dedup looks back for "same underlying story".
+const DEDUP_WINDOW_MS = 48 * 60 * 60 * 1000;
+// Max candidates we ask Claude to compare a new article against.
+const DEDUP_CANDIDATE_LIMIT = 12;
+
 import {
   fetchGlobalRss,
   fetchPerTickerRss,
@@ -66,6 +72,14 @@ async function fetchPerTickerCustom(t: TickerLite): Promise<NewsItem[]> {
   return out;
 }
 
+/**
+ * Persist new articles for a ticker.
+ *
+ * Dedup strategy: ONLY per-source uniqueness here (same (ticker, source, external_id)
+ * gets re-inserted as a no-op). True cross-source dedup happens later in scoreOne()
+ * where Claude judges whether this article reports the same underlying event as any
+ * recent scored article for the same ticker — see "duplicate_of" field on articles.
+ */
 async function persist(tickerId: number, items: NewsItem[]): Promise<number[]> {
   items.sort((a, b) => {
     const ta = a.publishedAt ? a.publishedAt.getTime() : 0;
@@ -73,6 +87,7 @@ async function persist(tickerId: number, items: NewsItem[]): Promise<number[]> {
     return tb - ta;
   });
   const inserted: number[] = [];
+
   for (const it of items) {
     const existing = await db
       .select({ id: articles.id })
@@ -113,14 +128,58 @@ async function scoreOne(articleId: number): Promise<void> {
   const t = tRows[0];
   if (!t) return;
 
+  // Build candidate list for AI dedup: recently-scored articles for the same ticker
+  // that are NOT themselves duplicates, within the dedup window.
+  const cutoff = new Date(Date.now() - DEDUP_WINDOW_MS);
+  const candidates = await db
+    .select({
+      id: articles.id,
+      title: articles.title,
+      thesisImpact: articles.thesisImpact,
+      sentiment: articles.sentiment,
+    })
+    .from(articles)
+    .where(
+      and(
+        eq(articles.tickerId, t.id),
+        isNotNull(articles.scoredAt),
+        isNull(articles.duplicateOf),
+        gte(articles.ingestedAt, cutoff)
+      )
+    )
+    .orderBy(desc(articles.ingestedAt))
+    .limit(DEDUP_CANDIDATE_LIMIT);
+  // Exclude self from candidate list (in case of a re-score)
+  const recentArticles = candidates
+    .filter((c) => c.id !== article.id)
+    .map((c) => ({
+      id: c.id,
+      title: c.title,
+      thesisImpact: c.thesisImpact,
+      sentiment: c.sentiment,
+    }));
+
   const result = await scoreArticle({
     symbol: t.symbol,
     name: t.name,
     title: article.title,
     description: article.description,
     source: article.source,
+    recentArticles,
   });
   if (!result) return;
+
+  // Resolve duplicate_of index → article id
+  let duplicateOfId: number | null = null;
+  if (result.duplicateOfIndex !== null) {
+    const target = recentArticles[result.duplicateOfIndex - 1];
+    if (target) {
+      duplicateOfId = target.id;
+      console.log(
+        `[dedup-ai] article=${article.id} ${t.symbol} marked duplicate of #${target.id} ("${article.title.slice(0, 60)}")`
+      );
+    }
+  }
 
   await db
     .update(articles)
@@ -131,12 +190,15 @@ async function scoreOne(articleId: number): Promise<void> {
       thesisImpact: result.thesisImpact,
       novelty: result.novelty,
       scoredAt: new Date(),
+      duplicateOf: duplicateOfId,
     })
     .where(eq(articles.id, articleId));
 
   bus.emit("article.scored", { id: articleId });
-  // Fire alerts after scoring completes
-  void maybeFireAlerts(articleId);
+  // Only fire alerts if not a duplicate
+  if (duplicateOfId === null) {
+    void maybeFireAlerts(articleId);
+  }
 }
 
 export async function ingestTicker(tickerId: number): Promise<number> {
@@ -284,6 +346,33 @@ async function distributeEmails(
   return count;
 }
 
+/**
+ * Catch-up pass: pick up unscored articles that got missed (e.g. from prior runs
+ * before the dedup feature, or when persist couldn't score everything in a cycle).
+ * Caps at N per ticker per cycle so Claude doesn't get hammered.
+ */
+const BACKLOG_PER_TICKER_PER_CYCLE = 6;
+
+async function scoreBacklog(): Promise<number> {
+  const allTickers = await db.select({ id: tickers.id }).from(tickers);
+  let scored = 0;
+  for (const t of allTickers) {
+    const unscored = await db
+      .select({ id: articles.id })
+      .from(articles)
+      .where(and(eq(articles.tickerId, t.id), isNull(articles.scoredAt)))
+      .orderBy(desc(articles.ingestedAt))
+      .limit(BACKLOG_PER_TICKER_PER_CYCLE);
+    if (unscored.length === 0) continue;
+    await Promise.allSettled(unscored.map((u) => scoreOne(u.id)));
+    scored += unscored.length;
+  }
+  if (scored > 0) {
+    console.log(`[backlog] scored ${scored} previously-unscored articles across ${allTickers.length} tickers`);
+  }
+  return scored;
+}
+
 export async function ingestAll(): Promise<{ tickers: number; newArticles: number }> {
   const rows = await db.select({ id: tickers.id }).from(tickers).orderBy(tickers.id);
   let total = 0;
@@ -299,6 +388,11 @@ export async function ingestAll(): Promise<{ tickers: number; newArticles: numbe
     total += await ingestGlobalCustom();
   } catch (e) {
     console.warn(`[ingest] global custom failed:`, (e as Error).message);
+  }
+  try {
+    await scoreBacklog();
+  } catch (e) {
+    console.warn(`[ingest] backlog scoring failed:`, (e as Error).message);
   }
   return { tickers: rows.length, newArticles: total };
 }

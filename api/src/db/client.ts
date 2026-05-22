@@ -182,6 +182,18 @@ export function ensureSchema() {
     sqlite.exec(`ALTER TABLE users ADD COLUMN slug TEXT`);
     // We'll backfill below once we have rows
   }
+  // Cross-source dedup: canonical URL column kept for future use
+  if (!hasColumn("articles", "canonical_url")) {
+    sqlite.exec(`ALTER TABLE articles ADD COLUMN canonical_url TEXT`);
+  }
+  // AI-judged duplicate-of: filled by Claude during scoreOne when this article
+  // reports the same underlying event as a recently-scored sibling.
+  if (!hasColumn("articles", "duplicate_of")) {
+    sqlite.exec(`ALTER TABLE articles ADD COLUMN duplicate_of INTEGER`);
+  }
+  sqlite.exec(
+    `CREATE INDEX IF NOT EXISTS ix_article_duplicate_of ON articles(duplicate_of)`
+  );
 
   // 2. Ensure a default admin user exists
   const userCount = (sqlite
