@@ -12,7 +12,7 @@
     "capture:substack": "tsx scripts/capture-substack-auth.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.0",
+    "@hono/node-server": "^2.0.10",
     "better-sqlite3": "^11.5.0",
     "cheerio": "^1.0.0",
     "drizzle-orm": "^0.36.0",
